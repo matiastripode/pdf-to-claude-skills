@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+.uv/
+
+# Book assets — PDFs and generated indexes are gitignored (large/personal files)
+books/**/*.pdf
+books/**/*.faiss
+books/**/index_meta.jsonl
+
+# macOS
+.DS_Store
