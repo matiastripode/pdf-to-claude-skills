@@ -11,5 +11,8 @@ books/**/*.pdf
 books/**/*.faiss
 books/**/index_meta.jsonl
 
+# Skills are generated per-machine by create-skill-from-book (contain absolute paths)
+skills/*.md
+
 # macOS
 .DS_Store

@@ -1,25 +1,100 @@
 # pdf-to-claude-skills
 
-Turn any PDF book into a grounded Claude Code skill. Ingest a PDF offline, build a semantic search index, then invoke a slash command in Claude Code to get answers cited directly from the source material — no hallucinations, no general-knowledge guessing.
+Turn any PDF book into a grounded Claude Code skill. Ingest a PDF locally, build a semantic search index, then ask questions via a slash command — answers are cited directly from the source material, no hallucinations.
 
 ---
 
-## Tech Stack
+## Quick Start
 
-| Layer | Technology |
-|---|---|
-| PDF extraction | [pdfplumber](https://github.com/jsvine/pdfplumber) |
-| Embeddings | [sentence-transformers](https://www.sbert.net/) — `all-MiniLM-L6-v2` |
-| Vector index | [FAISS](https://github.com/facebookresearch/faiss) (flat inner-product, cosine similarity) |
-| Numerics | NumPy |
-| Runtime / packaging | [uv](https://github.com/astral-sh/uv) + Python 3.12 |
-| Claude integration | Claude Code slash command skill (`.md` file in `skills/`) |
+```bash
+# 1. Clone and set up
+git clone <repo-url>
+cd pdf-to-claude-skills
+./setup.sh
+
+# 2. Add a book and create its skill
+./create-skill-from-book /path/to/my-book.pdf
+
+# 3. Restart Claude Code, then ask
+/my-book what does this book say about X?
+```
 
 ---
 
-## Architecture
+## Installation
 
-The system has two phases: an **offline ingestion pipeline** (run once per book) and an **online retrieval loop** (run every time you ask a question).
+### Prerequisites
+
+- Python 3.12+
+- [uv](https://github.com/astral-sh/uv) (`brew install uv` on macOS)
+- [Claude Code](https://claude.ai/code) CLI
+
+### Setup
+
+```bash
+./setup.sh
+```
+
+This installs all Python dependencies via `uv` and registers every skill in `skills/` as a Claude Code slash command.
+
+If you haven't cloned yet, you can pass the repo URL directly:
+
+```bash
+./setup.sh <repo-url>
+```
+
+Restart Claude Code after running the script for new skills to appear.
+
+---
+
+## Adding a Book
+
+```bash
+./create-skill-from-book <path/to/book.pdf>
+```
+
+This single command:
+1. Copies the PDF into `books/<slug>/`
+2. Ingests it — extracts text, chunks by section, embeds with `all-MiniLM-L6-v2`, builds a FAISS index
+3. Generates `skills/<slug>.md` — the Claude Code slash command prompt
+4. Registers the skill with Claude Code
+
+### Options
+
+```bash
+./create-skill-from-book book.pdf --skill-name my-book --title "My Book: Full Title"
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--skill-name` | derived from filename | Slug used for the folder and slash command name |
+| `--title` | derived from filename | Human-readable book title shown in the skill prompt |
+
+After the command finishes, restart Claude Code and the new skill is live:
+
+```
+/my-book <your question>
+```
+
+---
+
+## Usage
+
+Invoke any registered skill by name in Claude Code:
+
+```
+/swiftui-architecture what's the best pattern for a large SwiftUI app?
+/mobile-system-design how do I handle offline sync?
+/my-book explain the main argument of chapter 3
+```
+
+Claude runs the retrieval script, reads the top-k chunks, and answers with citations like `[Chapter 6 / Section 6.5 — p.137]`.
+
+---
+
+## How It Works
+
+The system has two phases: an **offline ingestion pipeline** (run once per book) and an **online retrieval loop** (run on every question).
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -63,55 +138,9 @@ The system has two phases: an **offline ingestion pipeline** (run once per book)
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### Key component interactions
-
-```
-Claude Code (skill invoked)
-        │
-        │  1. runs Bash tool
-        ▼
-retrieve.py  ──── loads ────►  index.faiss
-        │                      index_meta.jsonl
-        │  2. top-k chunks
-        ▼
-Claude reads chunks
-        │
-        │  3. answers with citations
-        ▼
-User  ◄── [Chapter N / Section X — p.NN]
-```
-
 ### Chunking strategy
 
-```
-extract_pages()
-    │
-    ├─► pdfplumber character data → line_sizes {line_text: max_font_size}
-    └─► page text (line-by-line)
-
-find_running_headers()
-    │
-    └─► lines on >50% of pages → auto-detected skip set (running headers/footers)
-
-chunk_pages()
-    │
-    ├─► skip: running headers, "Page X of Y" footers, blank lines
-    │
-    ├─► _is_heading(line, font_size)?
-    │       PRIMARY:  font_size ≥ 16pt  → YES (works for any styled PDF)
-    │       FALLBACK: HEADING_RE match  → YES (numbered headings, e.g. "2.1 Overview")
-    │       TOC line: contains ". . ."  → NO  (always skip)
-    │
-    ├─► heading classification
-    │       font_size ≥ 24pt            → chapter-level heading
-    │       "Chapter N" / "N Title"     → chapter-level heading
-    │       "N.M Title"                 → section-level, derive chapter from N prefix
-    │       anything else               → section-level heading
-    │
-    └─► buffer > 1200 tokens?
-            YES → sliding window sub-chunks (600 tokens, 100 overlap)
-            NO  → emit as single chunk with {chapter, section, page_start, page_end}
-```
+Heading detection uses font size (primary, for styled PDFs) with a regex fallback for text-heavy PDFs with numbered headings. Sections longer than 1,200 tokens fall back to a 600-token sliding window with 100-token overlap.
 
 ---
 
@@ -119,6 +148,8 @@ chunk_pages()
 
 ```
 pdf-to-claude-skills/
+├── setup.sh                    # One-step setup: install deps + register skills
+├── create-skill-from-book      # Add a new book and generate its skill
 ├── scripts/
 │   ├── ingest.py               # Offline pipeline: PDF → FAISS index
 │   └── retrieve.py             # Online retrieval: query → ranked chunks
@@ -126,109 +157,27 @@ pdf-to-claude-skills/
 │   ├── mobile-system-design.md # /mobile-system-design slash command
 │   └── swiftui-architecture.md # /swiftui-architecture slash command
 ├── books/
-│   ├── mobile_system_design/   # 519 pages → 377 chunks
-│   │   ├── mobile_system_design.pdf
-│   │   ├── index.faiss
-│   │   └── index_meta.jsonl
-│   └── SwiftUI-App-Architecture/  # 58 pages → 19 chunks
-│       ├── SwiftUI-App-Architecture.pdf
-│       ├── index.faiss
-│       └── index_meta.jsonl
-├── setup-skills.sh             # Registers skills as Claude Code slash commands
+│   ├── mobile_system_design/   # PDF + index.faiss + index_meta.jsonl
+│   └── swiftui-architecture/   # PDF + index.faiss + index_meta.jsonl
 └── pyproject.toml
 ```
 
 ---
 
-## Installation
+## Tech Stack
 
-### Prerequisites
-
-- Python 3.12+
-- [uv](https://github.com/astral-sh/uv) (`brew install uv` on macOS)
-- [Claude Code](https://claude.ai/code) CLI
-
-### Setup
-
-```bash
-git clone <repo-url>
-cd pdf-to-claude-skills
-uv sync
-./setup-skills.sh
-```
-
-- `uv sync` creates the virtualenv and installs all dependencies from `pyproject.toml`
-- `setup-skills.sh` symlinks every file in `skills/` into `~/.claude/commands/`, registering them as Claude Code slash commands
-
-Restart Claude Code after running the script for new skills to appear.
+| Layer | Technology |
+|---|---|
+| PDF extraction | [pdfplumber](https://github.com/jsvine/pdfplumber) |
+| Embeddings | [sentence-transformers](https://www.sbert.net/) — `all-MiniLM-L6-v2` |
+| Vector index | [FAISS](https://github.com/facebookresearch/faiss) (flat inner-product, cosine similarity) |
+| Numerics | NumPy |
+| Runtime / packaging | [uv](https://github.com/astral-sh/uv) + Python 3.12 |
+| Claude integration | Claude Code slash command skill (`.md` file in `skills/`) |
 
 ---
 
-## Usage
-
-### 1. Add a book
-
-Drop your PDF into `books/<book-slug>/`:
-
-```bash
-mkdir -p books/my_book
-cp /path/to/my_book.pdf books/my_book/
-```
-
-### 2. Ingest (offline, one-time)
-
-```bash
-uv run scripts/ingest.py books/my_book/my_book.pdf
-```
-
-This produces `books/my_book/index.faiss` and `books/my_book/index_meta.jsonl`.
-
-Re-run any time you want to rebuild the index (e.g. after changing chunking logic).
-
-### 3. Retrieve (standalone CLI)
-
-```bash
-uv run scripts/retrieve.py "how do I design a modular architecture?" --top-k 5
-# defaults to mobile_system_design book
-
-uv run scripts/retrieve.py "dependency injection patterns" --book my_book --top-k 8
-```
-
-Output format:
-```
-[Chapter 8 / 8.1 SomeSection — pp.187–188] (relevance: 0.548)
-... chunk text ...
----
-```
-
-### 4. Use via Claude Code skill
-
-In Claude Code, invoke the skill by name:
-
-```
-/mobile-system-design how do I handle offline sync in a mobile app?
-/swiftui-architecture what's the best architecture pattern for a large SwiftUI app?
-```
-
-Claude will automatically run the retrieval script, read the chunks, and answer with citations like `[Chapter 6 / Section 6.5 — p.137]`.
-
-### 5. Add a skill for a new book
-
-1. Create `skills/<your-book>.md` following the same structure as `skills/mobile-system-design.md`. Update:
-   - The system prompt (describe the book's domain)
-   - The `--book` argument in the Bash command (must match your `books/<slug>` folder name)
-
-2. Register it with Claude Code:
-
-```bash
-./setup-skills.sh
-```
-
-3. Restart Claude Code. The new `/your-book` slash command will be available.
-
----
-
-## Verifying index quality
+## Verifying Index Quality
 
 ```bash
 uv run python -c "

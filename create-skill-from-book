@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Turn a PDF book into a Claude Code skill in three steps:
+#   1. Ingest the PDF into a FAISS vector index
+#   2. Generate a skills/<slug>.md slash-command file
+#   3. Register the skill with Claude Code
+#
+# Usage:
+#   ./create-skill-from-book <path/to/book.pdf>
+#   ./create-skill-from-book <path/to/book.pdf> --skill-name my-book
+#   ./create-skill-from-book <path/to/book.pdf> --skill-name my-book --title "My Book: Full Title"
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+BOOKS_DIR="$SCRIPT_DIR/books"
+SKILLS_DIR="$SCRIPT_DIR/skills"
+COMMANDS_DIR="$HOME/.claude/commands"
+
+# ── Parse arguments ────────────────────────────────────────────────────────────
+PDF_PATH=""
+SKILL_NAME=""
+BOOK_TITLE=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --skill-name) SKILL_NAME="$2"; shift 2 ;;
+        --title)      BOOK_TITLE="$2"; shift 2 ;;
+        -h|--help)
+            echo "Usage: ./create-skill-from-book <path/to/book.pdf> [--skill-name <slug>] [--title \"Book Title\"]"
+            exit 0
+            ;;
+        -*)
+            echo "Unknown option: $1"
+            echo "Usage: ./create-skill-from-book <path/to/book.pdf> [--skill-name <slug>] [--title \"Book Title\"]"
+            exit 1
+            ;;
+        *)
+            PDF_PATH="$1"; shift ;;
+    esac
+done
+
+if [ -z "$PDF_PATH" ]; then
+    echo "Usage: ./create-skill-from-book <path/to/book.pdf> [--skill-name <slug>] [--title \"Book Title\"]"
+    exit 1
+fi
+
+PDF_PATH="$(realpath "$PDF_PATH")"
+if [ ! -f "$PDF_PATH" ]; then
+    echo "ERROR: PDF not found: $PDF_PATH"
+    exit 1
+fi
+
+PDF_FILENAME="$(basename "$PDF_PATH")"
+PDF_STEM="${PDF_FILENAME%.pdf}"
+
+# Derive slug from filename: lowercase, spaces/underscores → hyphens
+if [ -z "$SKILL_NAME" ]; then
+    SKILL_NAME="$(echo "$PDF_STEM" | tr '[:upper:]' '[:lower:]' | tr ' _' '-' | tr -s '-' | sed 's/^-//;s/-$//')"
+fi
+
+# Derive human-readable title from stem if not provided
+if [ -z "$BOOK_TITLE" ]; then
+    BOOK_TITLE="$(echo "$PDF_STEM" | tr '-_' ' ')"
+fi
+
+BOOK_DIR="$BOOKS_DIR/$SKILL_NAME"
+SKILL_FILE="$SKILLS_DIR/$SKILL_NAME.md"
+
+echo "┌─────────────────────────────────────────"
+echo "│  Book slug:   $SKILL_NAME"
+echo "│  Book title:  $BOOK_TITLE"
+echo "│  Book dir:    $BOOK_DIR"
+echo "│  Skill file:  $SKILL_FILE"
+echo "└─────────────────────────────────────────"
+echo ""
+
+# ── 1. Copy PDF into books/<slug>/ ────────────────────────────────────────────
+mkdir -p "$BOOK_DIR"
+DEST_PDF="$BOOK_DIR/$PDF_FILENAME"
+if [ "$PDF_PATH" != "$DEST_PDF" ]; then
+    echo "Copying PDF → $BOOK_DIR/ ..."
+    cp "$PDF_PATH" "$DEST_PDF"
+fi
+
+# ── 2. Ingest ─────────────────────────────────────────────────────────────────
+echo "Ingesting PDF — this embeds all chunks locally and may take a few minutes ..."
+cd "$SCRIPT_DIR"
+uv run scripts/ingest.py "$DEST_PDF"
+
+# ── 3. Generate skill file ────────────────────────────────────────────────────
+echo ""
+if [ -f "$SKILL_FILE" ]; then
+    echo "Skill file already exists: $SKILL_FILE"
+    echo "  → Skipping generation. Edit it manually if you want to customize the prompt."
+else
+    echo "Generating skill file → $SKILL_FILE ..."
+    mkdir -p "$SKILLS_DIR"
+    cat > "$SKILL_FILE" << SKILL
+You are an expert assistant grounded in the book "$BOOK_TITLE".
+
+When the user invokes this skill, they provide a question about this book's content. Follow these steps exactly:
+
+## Step 1 — Retrieve relevant book content
+
+Take the user's question exactly as they wrote it and run:
+
+\`\`\`bash
+cd $SCRIPT_DIR && \\
+  uv run scripts/retrieve.py "PASTE_USER_QUESTION_HERE" --book $SKILL_NAME --top-k 8
+\`\`\`
+
+Substitute the user's verbatim question for \`PASTE_USER_QUESTION_HERE\`, properly shell-quoted.
+
+## Step 2 — Read the retrieved chunks
+
+The script prints formatted chunks, each tagged with chapter, section, and page numbers. Read all chunks carefully before answering.
+
+## Step 3 — Answer grounded in the chunks
+
+- Answer the user's question using **only** information present in the retrieved chunks.
+- **Always cite** the source: \`[Chapter X / Section Y — p.NN]\`
+- If multiple chunks contribute, cite each one where relevant.
+- Keep your answer structured: a direct answer first, then elaboration with citations.
+
+## Step 4 — Acknowledge gaps honestly
+
+If the retrieved chunks do not contain enough information to answer the question:
+- Say explicitly: *"The retrieved content doesn't cover this topic sufficiently."*
+- Do NOT hallucinate or fill in gaps from general knowledge.
+- Suggest the user try a more specific query if appropriate.
+
+## Important constraints
+
+- Never answer from memory alone — always retrieve first.
+- Never fabricate citations or page numbers.
+- If the retrieval script fails (index not found, etc.), tell the user to run \`uv run scripts/ingest.py books/$SKILL_NAME/$PDF_FILENAME\` first.
+
+---
+
+*Skill: $SKILL_NAME | Repo: pdf-to-claude-skills*
+SKILL
+    echo "  ✓ skill file created"
+fi
+
+# ── 4. Register with Claude Code ──────────────────────────────────────────────
+mkdir -p "$COMMANDS_DIR"
+TARGET="$COMMANDS_DIR/$SKILL_NAME.md"
+
+echo ""
+if [ -L "$TARGET" ]; then
+    echo "Skill already registered as /$SKILL_NAME"
+elif [ -e "$TARGET" ]; then
+    echo "WARNING: $TARGET already exists but is not a symlink — skipping registration."
+    echo "  Remove it manually and re-run to register."
+else
+    ln -s "$SKILL_FILE" "$TARGET"
+    echo "Registered skill as /$SKILL_NAME"
+fi
+
+echo ""
+echo "Done! Restart Claude Code, then ask:"
+echo "  /$SKILL_NAME <your question>"
