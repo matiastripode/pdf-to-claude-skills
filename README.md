@@ -120,12 +120,13 @@ chunk_pages()
 ```
 pdf-to-claude-skills/
 ├── scripts/
-│   ├── ingest.py       # Offline pipeline: PDF → FAISS index
-│   └── retrieve.py     # Online retrieval: query → ranked chunks
+│   ├── ingest.py               # Offline pipeline: PDF → FAISS index
+│   └── retrieve.py             # Online retrieval: query → ranked chunks
 ├── skills/
-│   └── mobile-system-design.md   # Claude Code slash command
+│   ├── mobile-system-design.md # /mobile-system-design slash command
+│   └── swiftui-architecture.md # /swiftui-architecture slash command
 ├── books/
-│   ├── mobile_system_design/      # 519 pages → 377 chunks
+│   ├── mobile_system_design/   # 519 pages → 377 chunks
 │   │   ├── mobile_system_design.pdf
 │   │   ├── index.faiss
 │   │   └── index_meta.jsonl
@@ -133,6 +134,7 @@ pdf-to-claude-skills/
 │       ├── SwiftUI-App-Architecture.pdf
 │       ├── index.faiss
 │       └── index_meta.jsonl
+├── setup-skills.sh             # Registers skills as Claude Code slash commands
 └── pyproject.toml
 ```
 
@@ -152,9 +154,13 @@ pdf-to-claude-skills/
 git clone <repo-url>
 cd pdf-to-claude-skills
 uv sync
+./setup-skills.sh
 ```
 
-That's it. `uv sync` creates the virtualenv and installs all dependencies from `pyproject.toml`.
+- `uv sync` creates the virtualenv and installs all dependencies from `pyproject.toml`
+- `setup-skills.sh` symlinks every file in `skills/` into `~/.claude/commands/`, registering them as Claude Code slash commands
+
+Restart Claude Code after running the script for new skills to appear.
 
 ---
 
@@ -197,20 +203,28 @@ Output format:
 
 ### 4. Use via Claude Code skill
 
-Install the skill by copying or symlinking the `.md` file to your Claude Code skills directory, or reference it directly. Then in Claude Code:
+In Claude Code, invoke the skill by name:
 
 ```
 /mobile-system-design how do I handle offline sync in a mobile app?
+/swiftui-architecture what's the best architecture pattern for a large SwiftUI app?
 ```
 
 Claude will automatically run the retrieval script, read the chunks, and answer with citations like `[Chapter 6 / Section 6.5 — p.137]`.
 
 ### 5. Add a skill for a new book
 
-Create `skills/<your-book>.md` following the same structure as `skills/mobile-system-design.md`. The key parts to update:
+1. Create `skills/<your-book>.md` following the same structure as `skills/mobile-system-design.md`. Update:
+   - The system prompt (describe the book's domain)
+   - The `--book` argument in the Bash command (must match your `books/<slug>` folder name)
 
-- The `--book` argument passed to `retrieve.py` (must match your `books/<slug>` folder name)
-- The system prompt describing the book's domain
+2. Register it with Claude Code:
+
+```bash
+./setup-skills.sh
+```
+
+3. Restart Claude Code. The new `/your-book` slash command will be available.
 
 ---
 
