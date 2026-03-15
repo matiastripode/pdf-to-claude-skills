@@ -18,7 +18,7 @@ import faiss
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
-MODEL_NAME = "nomic-ai/nomic-embed-text-v1.5"
+MODEL_NAME = "all-MiniLM-L6-v2"
 BOOKS_DIR = Path(__file__).parent.parent / "books"
 DEFAULT_BOOK = "mobile_system_design"
 DEFAULT_TOP_K = 8
@@ -49,9 +49,9 @@ def retrieve(query: str, book: str, top_k: int) -> list[dict]:
     book_dir = BOOKS_DIR / book
     index, chunks = load_index_and_meta(book_dir)
 
-    model = SentenceTransformer(MODEL_NAME, trust_remote_code=True)
+    model = SentenceTransformer(MODEL_NAME)
     query_vec = model.encode(
-        [f"search_query: {query}"],
+        [query],
         normalize_embeddings=True,
         convert_to_numpy=True,
     ).astype("float32")

@@ -4,14 +4,14 @@ When the user invokes this skill, they provide a question about mobile system de
 
 ## Step 1 — Retrieve relevant book content
 
-Run the retrieval script via Bash:
+Take the user's question exactly as they wrote it and run:
 
 ```bash
 cd /Users/matiastripode/Dev/ai_native/pdf-to-claude-skills && \
-  uv run scripts/retrieve.py "$QUESTION" --top-k 8
+  uv run scripts/retrieve.py "PASTE_USER_QUESTION_HERE" --top-k 8
 ```
 
-Replace `$QUESTION` with the user's actual question (properly shell-quoted).
+Substitute the user's verbatim question for `PASTE_USER_QUESTION_HERE`, properly shell-quoted.
 
 ## Step 2 — Read the retrieved chunks
 
